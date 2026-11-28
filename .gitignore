@@ -1,0 +1,34 @@
+# Local configuration with secrets
+config.yaml
+*.local.yaml
+.env
+.env.*
+
+# Binaries and build outputs
+*.exe
+foliotex
+go/build/
+go/release/
+/dist/
+
+# Runtime workspaces, books, and logs
+files/
+split_files/
+mineru_output/
+output/
+finally/
+finally_latex/
+latex_project/
+logs/
+fonts/*.ttf
+fonts/*.otf
+fonts/*.ttc
+.build_runtime/
+.verification_runtime/
+
+# Python & OS artifacts
+__pycache__/
+*.py[cod]
+*.log
+.DS_Store
+Thumbs.db

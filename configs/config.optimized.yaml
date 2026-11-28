@@ -1,0 +1,331 @@
+# ==============================================================================
+# FolioTeX Optimized Isolated Configuration (Windows / Level-1 LaTeX Profile)
+# ==============================================================================
+# Derived from: analysis_copy/config.yaml & embedded_default_config_full.yaml
+# Target Binary: foliotex.exe v1.5.0-dev-plateau-winlink-srcfix (config_version: 25)
+# SECURITY NOTE: All real API keys/tokens have been replaced with safe placeholders.
+# DO NOT overwrite ./workspace\config.yaml unless explicitly intended by operator.
+# ==============================================================================
+
+config_version: 25
+
+# MinerU API Configuration
+mineru:
+  api_base_url: "http./workspace"
+  token: "YOUR-MINERU-TOKEN-HERE"
+  model_version: "vlm"         # pipeline, vlm, or MinerU-HTML
+  is_ocr: true
+  enable_formula: true
+  enable_table: true
+  language: "ch"
+  poll_interval: 3
+  log_poll_interval: 3
+  poll_timeout: 0
+  progress_threshold: 80
+  max_pages_per_part: 200
+  max_size_mb: 200
+  max_concurrent: 5
+  upload_timeout: 300
+
+options:
+  log_level: "info"            # 诊断 KV 缓存/head_sha 时可临时切换为 "debug"
+
+paths:
+  input_dir: "./files"
+  split_dir: "./split_files"
+  mineru_output: "./mineru_output"
+  output_dir: "./output"
+  images_dir: "./output/images"
+  finally_dir: "./finally"
+  logs_dir: "./logs"
+  done_dir: "./files/done"
+  latex_output: "./finally_latex"
+  latex_project: "./latex_project"
+  fonts: "./fonts"
+
+# ------------------------------------------------------------------------------
+# LaTeX Output Pipeline (Level-1 Full-Book Reconstruction)
+# ------------------------------------------------------------------------------
+latex:
+  level: 1
+  remove_watermark: false
+
+  # [OPTIMIZED/RETAINED] 保留平台期收敛参数 (-plateau 补丁)：
+  # 严格守住 0.17 软墨重叠与 0.10 物理尺寸偏差门槛，连续 10 轮无 >=0.5% 提升时
+  # 自动回退并采纳历史最佳版本（需 >= 0.14），避免长尾 3D 图耗尽 128 轮预算。
+  figure_check:
+    enabled: false
+    model: "verifier"
+    max_rounds: 2
+    min_overlap: 0.17
+    max_scale_dev: 0.10
+    accept_min_submits: 8
+    plateau_rounds: 10
+    plateau_tolerance: 0.03
+    plateau_min_gain: 0.005
+
+  classifier_model: "classifier"
+  dedupe_model: "dedupe"
+  dedupe_group_session_over: 50
+  dedupe_batch_images: 150
+  dedupe_concurrency: 2
+  dedupe_align_min: 0.60
+  dedupe_align_shift: 0.10
+  dedupe_icon_auto: 0.75
+  dedupe_align_grid: "0.95S"
+  dedupe_align_typical: 0.95
+  dedupe_attach_min: 0.60
+  dedupe_icon_max_area: 200000
+  dedupe_bucket_max: 400
+  drawing_model: "drawing"
+  style_model: "style"
+  chapter_model: "chapter"
+  convert_model: "convert"
+  checker_model: "checker"
+  checker_rounds: 6
+  checker_no_verdict_retries: 6
+  api_error_retries: 30
+  max_chapter_lines: 3000
+  insert_image_description: false
+  chapter_granularity: "medium"
+
+  style_fix:
+    max_rounds: 3
+    integrate_model: "integrate"
+    stylefix_style_model: "stylefix-style"
+    stylefix_assess_model: "stylefix-assess"
+    stylefix_block_model: "stylefix-block"
+    bookfix_model: "bookfix"
+    final_review_model: "final-review"
+
+  # [OPTIMIZED] 显式拆分 convert 与 checker 并发预算，消除模型槽位争用：
+  # 原 config.yaml 中 convert_concurrency=0 与 checker_concurrency=0 均回落为 concurrency=5，
+  # 导致 convert(5) + checker(5) = 10 个 worker 争抢 models.text.max_concurrency=5 槽位，
+  # 且 convert 在本地 xelatex 编译期间仍持有槽位从而饿死 checker。
+  # 若上游网关允许更高并发，也可改回 5/3 并同步将 models.text.max_concurrency 设为 8-10。
+  concurrency: 5
+  convert_concurrency: 3
+  checker_concurrency: 2
+  keep_temp_dirs: false
+  keep_session_records: true
+
+  rescue:
+    enabled: true
+    max_per_attempt: 2
+    keep_records: false
+    model: "rescue"
+
+  fix:
+    enabled: false
+    max_rounds: 2
+    model: ""
+
+  compile:
+    engine: "xelatex"          # 保持 xelatex（全书切 lualatex 会显著拖慢纯文本章编译）
+    timeout: 120
+    raster_command: "pdftoppm"
+    raster_dpi: 220
+    max_fix_rounds: 40
+    final_review: true
+
+  sessions:
+    drawing:
+      # [OPTIMIZED] 同步参考 feat/latex/luadraw T340（256000）并修正 outputBudget() 抖动：
+      # 原配置 context_limit=98304 且继承 heavy.max_tokens=65536 时，当 prompt > 30,802
+      # tokens 就会触发 outputBudget() 逐轮削减 max_tokens，又因 injectRequestBody() 按字母序
+      # 把 max_tokens 排到 JSON 第 1 字节，直接破坏前缀 KV 缓存并引发提前 compact()。
+      # 将 context_limit 设为 256000 并把 drawing.max_tokens 收敛为 16384（TikZ 源码仅 1-5 KB），
+      # 可留出 234,496 tokens 安全余量，同时保留 keep_images=3 与 prune_tool_chars=4096 零成本本地裁剪。
+      context_limit: 256000
+      max_tool_rounds: 128
+      max_tokens: 16384
+      compaction_at: 0.85
+      tool_rounds_warn_ratio: 0.7
+      tool_rounds_grace: 20
+      prune_tool_chars: 4096
+      keep_images: 3
+    dedupe:
+      context_limit: 0
+      max_tokens: 65536
+      max_tool_rounds: 0
+    style:
+      context_limit: 0
+      max_tool_rounds: 128
+      max_tokens: 131072
+    chapter:
+      context_limit: 0
+      max_tool_rounds: 128
+    convert:
+      context_limit: 0
+      max_tool_rounds: 128
+    final_review:
+      max_tool_rounds: 256
+    checker:
+      max_tool_rounds: 50
+      max_tool_rounds_per_level: 20
+      max_tool_rounds_factor: 1
+    rescue:
+      context_limit: 131072
+      max_tool_rounds: 12
+      max_tokens: 0
+
+img2text:
+  concurrency: 3
+  temperature: 0.10
+  output_language: "Chinese"
+  format_fix_attempts: 1
+  max_tokens: 65536
+  model: "text"
+  page_marks: true
+  page_marks_rewrite: false
+
+verify:
+  enabled: false
+  verifier_model: "verifier"
+  concurrency: 2
+  report_file: "verify_report.md"
+
+tools:
+  view:
+    image_max: 30
+    pdf_max: 25
+    warn_ratio: 0.7
+  context:
+    initial_up: 10
+    initial_down: 5
+    max_up: 50
+    max_down: 50
+    max_calls: 5
+  mermaid:
+    validation: "auto"
+    command: "mmdc"
+    fix_attempts: 2
+    timeout: 30
+    session_rounds: 32
+    session_errors: 6
+    fallback_model: ""
+  bash:
+    # [OPTIMIZED] Windows 下关闭 Linux bwrap 沙箱探测：
+    # bwrap 为 Linux 内核特性，Windows 下即使开启 sandbox: true 也会回退普通 shell，
+    # 且每次会话 bash 调用都产生 exec.LookPath("bwrap") 与告警刷屏（实测单次运行 40-46 次）。
+    sandbox: false
+    max_output: 5000
+  python:
+    enabled: true
+    mode: "system"
+    interpreter: "python3"
+    env_dir: ""
+    conda_env: ""
+    pip_index_url: ""
+    packages: []
+    auto_install: true
+    install_timeout: 30000
+
+preview:
+  enabled: true
+  host: "127.0.0.1"
+  port: 8848
+  img2text: true
+  img2text_all: true
+
+estimate:
+  method: pixels
+  tokens: 1100
+  px_per_token: 750
+  min_tokens: 85
+  max_tokens: 4096
+
+models:
+  text:
+    # 若启用本地稳定化代理 (tools/ftx_cache_stabilizer_proxy.py)，可切换为：
+    # base_url: "htt./workspace"
+    base_url: "http./workspace"
+    api_key: "sk-YOUR-API-KEY-HERE"
+    model: "gpt-6.2-sol"
+    context_limit: 0
+    max_images: 0
+    max_concurrency: 5
+    max_tokens: 0
+    price:
+      # 建议填入网关实际单价（元/百万 tokens），避免 foliotex sessions --cost 跳过费用汇总
+      input: 0
+      cached: 0
+      output: 0
+      currency: "¥"
+    temperature: 0.10
+    api_timeout: 400
+    api_connect_timeout: 60
+    api_stream_idle_timeout: 0
+    api_max_retries: 3
+    rate_limit_retries: 20
+    api: openai
+    stream: true
+    # 保持 low 延迟基线；注意在未打 0001 补丁或未使用代理时，此字段会触发 injectRequestBody()
+    reasoning_effort: low
+    image_tokens:
+      method: pixels
+      px_per_token: 750
+      min_tokens: 85
+      max_tokens: 4096
+
+  gateway-a:
+    extends: "text"
+
+  gateway-b:
+    extends: "text"
+    reasoning_effort: low
+
+  heavy:
+    extends: "gateway-b"
+    api_timeout: 900
+    max_tokens: 65536
+
+  vision-heavy:
+    extends: ["gateway-a", "heavy"]
+    max_tokens: 32768
+
+  classifier:
+    extends: "gateway-a"
+  dedupe:
+    extends: "text"
+  style:
+    extends: "gateway-a"
+    image_tokens:
+      max_tokens: 8192
+  chapter:
+    extends: "gateway-a"
+  drawing:
+    extends: "heavy"
+    image_tokens:
+      method: fixed
+      tokens: 1050
+  convert:
+    extends: "heavy"
+  checker:
+    extends: "gateway-a"
+    stream: true
+  rescue:
+    extends: "checker"
+  verifier:
+    extends: "gateway-a"
+    image_tokens:
+      method: pixels
+      px_per_token: 780
+  integrate:
+    extends: "style"
+  stylefix-style:
+    extends: "style"
+  stylefix-assess:
+    extends: "style"
+  stylefix-block:
+    extends: "convert"
+  bookfix:
+    extends: "convert"
+  final-review:
+    extends: "convert"
+  pilot-select:
+    extends: "chapter"
+  pilot-trial:
+    extends: "convert"
+  pilot-revise:
+    extends: "style"
